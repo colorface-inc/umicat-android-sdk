@@ -1,0 +1,188 @@
+package ai.umicat.sdk
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * The umicat AI service client for Android (ADR-069 / ADR-071).
+ *
+ * A game built elsewhere calls a umicat AI service over HTTPS: sign in, get a
+ * short-lived token, then [act] / [complete]. No model key ships in the app.
+ * On Android the sign-in proves the caller is this app with **Play Integrity**
+ * over a server-issued nonce; the SDK holds no secret.
+ *
+ * ```kotlin
+ * val ai = UmicatAI(context, projectId = "svc-123")
+ * val reply = ai.act(ActRequest(playbook = "suspect"))
+ * println(reply.say)
+ * ```
+ */
+class UmicatAI(
+    context: Context,
+    var projectId: String,
+    var baseUrl: String = "https://api.umicat.ai",
+) {
+    private val appContext = context.applicationContext
+
+    /** A umicat personal access token for developing without Play Integrity (dev only). */
+    var devToken: String? = null
+    /** Dev session only: call the unreleased playbooks in the workspace. */
+    var useDrafts: Boolean = false
+    /** Dev session only: a made-up reply, no model call, never billed. */
+    var fakeReplies: Boolean = false
+    /** Optional Play Integrity cloud project number (usually inferred for Play apps). */
+    var cloudProjectNumber: Long? = null
+
+    val isDevSession: Boolean get() = devToken != null
+
+    private var token: String? = null
+    private var tokenExpiryMs: Long = 0
+
+    fun configure(projectId: String) { this.projectId = projectId }
+
+    // ── the calls ──────────────────────────────────────────────────────────
+
+    suspend fun act(request: ActRequest): ActResponse {
+        val query = buildList {
+            if (isDevSession) {
+                if (useDrafts) add("playbooks=draft")
+                if (fakeReplies) add("fake=1")
+            }
+        }
+        return parseAct(call("act", query, actJson(request)))
+    }
+
+    suspend fun complete(request: CompleteRequest): CompleteResponse {
+        val query = if (isDevSession && fakeReplies) listOf("fake=1") else emptyList()
+        val body = JSONObject().put("prompt", request.prompt)
+        request.system?.let { body.put("system", it) }
+        request.maxTokens?.let { body.put("maxTokens", it) }
+        val json = call("complete", query, body)
+        return CompleteResponse(json.optBoolean("ok"), optStr(json, "text"), model(json))
+    }
+
+    /** Sign in now. Normally unnecessary — the first call signs in and a 401 renews. */
+    suspend fun signIn() = ensureToken(force = true)
+
+    // ── sign-in ──────────────────────────────────────────────────────────────
+
+    private suspend fun call(path: String, query: List<String>, body: JSONObject): JSONObject {
+        ensureToken(force = false)
+        return try {
+            postJson(path, query, body, token)
+        } catch (e: UmicatException) {
+            if (e.code == UmicatException.Code.UNAUTHORIZED) {
+                // The token expired or was rejected: sign in again and retry once.
+                ensureToken(force = true)
+                postJson(path, query, body, token)
+            } else throw e
+        }
+    }
+
+    private suspend fun ensureToken(force: Boolean) {
+        if (projectId.isBlank()) {
+            throw UmicatException(UmicatException.Code.NOT_CONFIGURED, 0, "set projectId first")
+        }
+        if (!force && token != null && tokenExpiryMs - System.currentTimeMillis() > 30_000) return
+        val session = if (isDevSession) devSignIn() else playSignIn()
+        token = session.getString("token")
+        tokenExpiryMs = session.getLong("expiresAt")
+    }
+
+    private suspend fun devSignIn(): JSONObject =
+        postJson("dev/session", emptyList(), JSONObject(), devToken)
+
+    private suspend fun playSignIn(): JSONObject {
+        val nonce = postJson("google/nonce", emptyList(), JSONObject(), null).getString("nonce")
+        val integrityToken = PlayIntegrityProvider.token(appContext, nonce, cloudProjectNumber)
+        val body = JSONObject().put("nonce", nonce).put("integrityToken", integrityToken)
+        return postJson("google/session", emptyList(), body, null)
+    }
+
+    // ── HTTP ─────────────────────────────────────────────────────────────────
+
+    private suspend fun postJson(path: String, query: List<String>, body: JSONObject, bearer: String?): JSONObject =
+        withContext(Dispatchers.IO) {
+            val qs = if (query.isEmpty()) "" else "?" + query.joinToString("&")
+            val conn = URL("$baseUrl/ext/v1/ai-services/$projectId/$path$qs").openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                bearer?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val text = stream.bufferedReader().use { it.readText() }
+                if (status !in 200..299) {
+                    throw UmicatException.fromStatus(status, messageFrom(text) ?: "request failed")
+                }
+                if (text.isBlank()) JSONObject() else JSONObject(text)
+            } catch (e: UmicatException) {
+                throw e
+            } catch (e: Exception) {
+                throw UmicatException(UmicatException.Code.TRANSPORT, 0, e.message ?: "request failed")
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+    private fun messageFrom(text: String): String? = runCatching {
+        val o = JSONObject(text)
+        o.optString("message").ifBlank { o.optString("error") }.ifBlank { null }
+    }.getOrNull()
+
+    // ── JSON helpers ───────────────────────────────────────────────────────
+
+    private fun actJson(r: ActRequest): JSONObject {
+        val o = JSONObject().put("playbook", r.playbook)
+        r.observation?.let { o.put("observation", JSONObject(it)) }
+        r.history?.let { h ->
+            o.put("history", JSONArray().apply {
+                h.forEach { put(JSONObject().put("from", it.from).put("text", it.text)) }
+            })
+        }
+        r.actions?.let { a ->
+            o.put("actions", JSONArray().apply {
+                a.forEach { d ->
+                    put(JSONObject().put("name", d.name).apply {
+                        d.description?.let { put("description", it) }
+                        d.args?.let { put("args", JSONObject(it)) }
+                    })
+                }
+            })
+        }
+        r.options?.let { op ->
+            o.put("options", JSONObject().apply {
+                op.model?.let { put("model", it) }
+                op.maxTokens?.let { put("maxTokens", it) }
+                op.temperature?.let { put("temperature", it) }
+            })
+        }
+        return o
+    }
+
+    private fun parseAct(json: JSONObject): ActResponse {
+        val doArr = json.optJSONArray("do")
+        val actions = buildList {
+            if (doArr != null) for (i in 0 until doArr.length()) {
+                val a = doArr.getJSONObject(i)
+                add(UmicatActionCall(a.getString("name"), a.optJSONObject("args")?.let(::jsonToMap)))
+            }
+        }
+        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json))
+    }
+
+    private fun model(json: JSONObject): String? = json.optJSONObject("usage")?.let { optStr(it, "model") }
+
+    private fun optStr(o: JSONObject, key: String): String? = if (o.isNull(key)) null else o.optString(key)
+
+    private fun jsonToMap(o: JSONObject): Map<String, Any?> =
+        o.keys().asSequence().associateWith { k -> o.get(k).let { if (it == JSONObject.NULL) null else it } }
+}
