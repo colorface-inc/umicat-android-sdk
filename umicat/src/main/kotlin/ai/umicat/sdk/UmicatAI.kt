@@ -57,6 +57,38 @@ class UmicatAI(
         return parseAct(call("act", query, actJson(request)))
     }
 
+    /**
+     * Run a task: a prompt you wrote in the AI service project
+     * (`public/tasks/<name>.md`), by name, with the values it declares. The app
+     * never sends the prompt.
+     *
+     *     val out = ai.task("name_item", mapOf("rarity" to "rare", "level" to 12))
+     *
+     * Values are strings and numbers. A value that does not fit what the task
+     * declares throws with status 400 and a message naming the variable; no model
+     * is called. A task whose output is `one-of` answers with one of its choices,
+     * or `ok == false` and no text when the model's answer was none of them.
+     */
+    suspend fun task(name: String, variables: Map<String, Any> = emptyMap()): CompleteResponse {
+        val query = buildList {
+            if (isDevSession && useDrafts) add("tasks=draft")
+            if (isDevSession && fakeReplies) add("fake=1")
+        }
+        val vars = JSONObject()
+        for ((k, v) in variables) {
+            require(v is String || v is Number || v is Boolean) { "task variable \"$k\" must be a string or a number" }
+            vars.put(k, v)
+        }
+        val json = call("task", query, JSONObject().put("task", name).put("variables", vars))
+        // one-of with no matching choice: the server answers ok:false and no text.
+        return CompleteResponse(json.optBoolean("ok", true), optStr(json, "text"), model(json))
+    }
+
+    /**
+     * A completion whose PROMPT the app supplies. A released app gets 403 from
+     * this unless the project's owner turned on "Accept prompts written in the
+     * game" — use [task] instead. It always works in a developer session.
+     */
     suspend fun complete(request: CompleteRequest): CompleteResponse {
         val query = if (isDevSession && fakeReplies) listOf("fake=1") else emptyList()
         val body = JSONObject().put("prompt", request.prompt)

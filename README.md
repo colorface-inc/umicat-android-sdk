@@ -45,7 +45,21 @@ for (action in reply.actions) { // what it chose — your code validates each on
 }
 ```
 
-`complete` is a one-shot completion with no playbook:
+A **task** is one of the app's one-shot text jobs — name an item, classify what
+the player typed. The prompt is a file in your AI service project
+(`public/tasks/<name>.md`); the app sends its name and its variables:
+
+```kotlin
+val out = ai.task("name_item", mapOf("rarity" to "rare", "level" to 12, "theme" to "frost"))
+if (out.ok) label.text = out.text
+```
+
+A value that does not fit what the task declares throws, naming the variable.
+See [Tasks](https://docs.umicat.ai/en/docs/ai-service/tasks).
+
+`complete` sends a prompt written in the app. A released app is refused (403)
+unless the project's owner turned on *Accept prompts written in the game*; it
+always works in a developer session:
 
 ```kotlin
 val out = ai.complete(CompleteRequest(prompt = "A gruff innkeeper greets a stranger."))
