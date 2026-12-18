@@ -76,6 +76,7 @@ is quiet for now", never a crash.
 
 | code | status | meaning |
 | --- | --- | --- |
+| `IDENTITY_UNAVAILABLE` | 0 | Play Games identity opted in but no proof (no Activity, library missing, or no auth code) |
 | `UNAUTHORIZED` | 401 | token/attestation refused (already retried once) |
 | `PAYMENT_REQUIRED` | 402 | the developer's budget or credits are out |
 | `FORBIDDEN` | 403 | app access off, or the device failed integrity |
@@ -83,6 +84,45 @@ is quiet for now", never a crash.
 | `CONFLICT` | 409 | nothing released yet, or a nonce was reused |
 | `RATE_LIMITED` | 429 | back off |
 | `UPSTREAM` | 502 | the developer's model key/provider was refused |
+
+## Player identity (Play Games, optional)
+
+By default every session is anonymous. To let your AI service count and limit
+usage **per player**, opt in to Play Games Services v2 identity:
+
+```kotlin
+// your app's build.gradle.kts — the SDK does not bring this in
+implementation("com.google.android.gms:play-services-games-v2:20.1.2")
+```
+
+```kotlin
+val ai = UmicatAI(activity, projectId = "your-service-id")   // an Activity, held weakly
+ai.playerIdentity = PlayerIdentity.PlayGames(
+    serverClientId = "1234-abc.apps.googleusercontent.com",  // your WEB OAuth client id
+    // activity = { currentActivity },  // optional, if you didn't pass an Activity above
+)
+
+ai.act(...)              // sign-in attaches a fresh Play Games server auth code
+println(ai.currentPlayerId)  // "pgs:<playerId>" when identified, "anon:google:…" when not
+```
+
+Your game owns the Play Games flow (`PlayGamesSdk.initialize`, sign-in, any
+"Sign in" button) — the SDK never shows UI. At each umicat sign-in it checks
+whether the player is signed in to Play Games:
+
+- **signed in** → it requests a new one-time server auth code and sends it; the
+  service redeems it with Google and checks it belongs to your Play Games app.
+  If no code can be obtained, sign-in fails with `IDENTITY_UNAVAILABLE` rather
+  than continuing anonymously.
+- **not signed in** → it signs in without identity, and the service applies your
+  setting for unidentified players — possibly a `FORBIDDEN` (403) with the
+  service's sentence, which you can show the player.
+
+Setup: in Google Cloud create an OAuth client of type **Web application**, link
+it to your game in Play Console → Play Games Services → Configuration →
+Credentials, then in umicat's **Client access → Player sign-in** enter that
+client's **id and secret** and your **Play Games application id**. Use the same
+client id as `serverClientId` above.
 
 ## Developing without Play Integrity
 

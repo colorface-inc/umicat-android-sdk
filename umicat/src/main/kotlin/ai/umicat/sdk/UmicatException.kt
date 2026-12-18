@@ -14,6 +14,7 @@ class UmicatException(
     enum class Code {
         NOT_CONFIGURED,           // the project id was never set
         ATTESTATION_UNAVAILABLE,  // Play Integrity could not produce a token
+        IDENTITY_UNAVAILABLE,     // PlayerIdentity.PlayGames opted in, but no proof could be made (no Activity, no library, or no auth code while signed in)
         BAD_REQUEST,              // 400
         UNAUTHORIZED,             // 401 — token/attestation refused; the SDK already retried once
         PAYMENT_REQUIRED,         // 402 — the developer's budget or credits are out

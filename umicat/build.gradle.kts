@@ -21,4 +21,12 @@ android {
 dependencies {
     implementation("com.google.android.play:integrity:1.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Optional: only games that opt in to PlayerIdentity.PlayGames need it, and
+    // they add it themselves (see CLAUDE.md). Not shipped transitively.
+    compileOnly("com.google.android.gms:play-services-games-v2:20.1.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    // android.jar's org.json is a stub that throws in JVM tests; use the real one.
+    testImplementation("org.json:json:20240303")
 }

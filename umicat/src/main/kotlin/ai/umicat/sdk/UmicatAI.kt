@@ -1,11 +1,13 @@
 package ai.umicat.sdk
 
+import android.app.Activity
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.lang.ref.WeakReference
 import java.net.URL
 
 /**
@@ -22,12 +24,40 @@ import java.net.URL
  * println(reply.say)
  * ```
  */
-class UmicatAI(
-    context: Context,
+class UmicatAI internal constructor(
+    private val appContext: Context?,
+    private val activityRef: WeakReference<Activity>?,
     var projectId: String,
-    var baseUrl: String = "https://api.umicat.ai",
+    var baseUrl: String,
+    transport: Transport?,
+    integrity: IntegrityTokenSource?,
+    identitySourceFor: ((PlayerIdentity.PlayGames) -> PlayerIdentitySource)?,
 ) {
-    private val appContext = context.applicationContext
+    /**
+     * @param context any Context. Pass an Activity if you use
+     *   [PlayerIdentity.PlayGames] without its own `activity` provider — it is
+     *   held weakly; only its application context is kept otherwise.
+     */
+    constructor(
+        context: Context,
+        projectId: String,
+        baseUrl: String = "https://api.umicat.ai",
+    ) : this(
+        context.applicationContext,
+        (context as? Activity)?.let { WeakReference(it) },
+        projectId, baseUrl, null, null, null,
+    )
+
+    private val transport: Transport = transport ?: Transport { id, path, query, body, bearer ->
+        httpPost(id, path, query, body, bearer)
+    }
+    private val integrity: IntegrityTokenSource = integrity ?: IntegrityTokenSource { nonce ->
+        PlayIntegrityProvider.token(requireNotNull(appContext), nonce, cloudProjectNumber)
+    }
+    private val identitySourceFor: (PlayerIdentity.PlayGames) -> PlayerIdentitySource =
+        identitySourceFor ?: { pg ->
+            PlayGamesIdentitySource.create(pg.serverClientId, pg.activity ?: { activityRef?.get() })
+        }
 
     /** A umicat personal access token for developing without Play Integrity (dev only). */
     var devToken: String? = null
@@ -38,12 +68,34 @@ class UmicatAI(
     /** Optional Play Integrity cloud project number (usually inferred for Play apps). */
     var cloudProjectNumber: Long? = null
 
+    /**
+     * Prove who the player is at sign-in (opt-in; default [PlayerIdentity.None]
+     * keeps sessions anonymous). Takes effect at the next sign-in. Not used by
+     * developer sessions ([devToken]).
+     */
+    var playerIdentity: PlayerIdentity = PlayerIdentity.None
+        set(value) {
+            if (value !== field) { field = value; identitySource = null }
+        }
+
     val isDevSession: Boolean get() = devToken != null
+
+    /**
+     * The player id of the current session, as the server counts usage:
+     * `pgs:<playerId>` with Play Games identity, `anon:google:<random>` without,
+     * `dev:<userId>` in a developer session. Null until the first sign-in.
+     */
+    var currentPlayerId: String? = null
+        private set
 
     private var token: String? = null
     private var tokenExpiryMs: Long = 0
+    private var identitySource: PlayerIdentitySource? = null
 
-    fun configure(projectId: String) { this.projectId = projectId }
+    fun configure(projectId: String, playerIdentity: PlayerIdentity = this.playerIdentity) {
+        this.projectId = projectId
+        this.playerIdentity = playerIdentity
+    }
 
     // ── the calls ──────────────────────────────────────────────────────────
 
@@ -124,24 +176,39 @@ class UmicatAI(
         val session = if (isDevSession) devSignIn() else playSignIn()
         token = session.getString("token")
         tokenExpiryMs = session.getLong("expiresAt")
+        currentPlayerId = optStr(session, "steamId")
     }
 
     private suspend fun devSignIn(): JSONObject =
         postJson("dev/session", emptyList(), JSONObject(), devToken)
 
     private suspend fun playSignIn(): JSONObject {
+        // Identity first: a fresh single-use code every sign-in (including the
+        // re-sign-in after a 401). A proof that fails throws here — it is never
+        // dropped to an anonymous session.
+        val proof = identityProof()
         val nonce = postJson("google/nonce", emptyList(), JSONObject(), null).getString("nonce")
-        val integrityToken = PlayIntegrityProvider.token(appContext, nonce, cloudProjectNumber)
+        val integrityToken = integrity.token(nonce)
         val body = JSONObject().put("nonce", nonce).put("integrityToken", integrityToken)
+        proof?.let { body.put("identity", JSONObject().put("type", it.type).put("authCode", it.authCode)) }
         return postJson("google/session", emptyList(), body, null)
+    }
+
+    private suspend fun identityProof(): IdentityProof? {
+        val pg = playerIdentity as? PlayerIdentity.PlayGames ?: return null
+        val source = identitySource ?: identitySourceFor(pg).also { identitySource = it }
+        return source.proof()
     }
 
     // ── HTTP ─────────────────────────────────────────────────────────────────
 
     private suspend fun postJson(path: String, query: List<String>, body: JSONObject, bearer: String?): JSONObject =
+        transport.post(projectId, path, query, body, bearer)
+
+    private suspend fun httpPost(id: String, path: String, query: List<String>, body: JSONObject, bearer: String?): JSONObject =
         withContext(Dispatchers.IO) {
             val qs = if (query.isEmpty()) "" else "?" + query.joinToString("&")
-            val conn = URL("$baseUrl/ext/v1/ai-services/$projectId/$path$qs").openConnection() as HttpURLConnection
+            val conn = URL("$baseUrl/ext/v1/ai-services/$id/$path$qs").openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"
                 conn.doOutput = true

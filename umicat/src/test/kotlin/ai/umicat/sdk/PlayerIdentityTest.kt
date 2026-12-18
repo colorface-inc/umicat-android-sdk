@@ -1,0 +1,175 @@
+package ai.umicat.sdk
+
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class PlayerIdentityTest {
+
+    /** Records every POST; answers like the service. `act` 401s [actUnauthorizedTimes] times. */
+    private class FakeServer(
+        var actUnauthorizedTimes: Int = 0,
+        var sessionStatus: Int = 200,
+        val steamIdFor: (JSONObject) -> String = { b ->
+            b.optJSONObject("identity")?.let { "pgs:player-1" } ?: "anon:google:xyz"
+        },
+    ) : Transport {
+        val calls = mutableListOf<Pair<String, JSONObject>>()
+        private var n = 0
+
+        override suspend fun post(
+            projectId: String, path: String, query: List<String>, body: JSONObject, bearer: String?,
+        ): JSONObject {
+            calls += path to JSONObject(body.toString())
+            return when (path) {
+                "google/nonce" -> JSONObject().put("nonce", "nonce-${++n}")
+                "google/session" -> {
+                    if (sessionStatus != 200) {
+                        throw UmicatException.fromStatus(sessionStatus, "Sign in to Play Games to talk to this character.")
+                    }
+                    JSONObject().put("token", "tok-$n")
+                        .put("expiresAt", System.currentTimeMillis() + 900_000)
+                        .put("steamId", steamIdFor(body))
+                }
+                "act" -> {
+                    if (actUnauthorizedTimes > 0) {
+                        actUnauthorizedTimes--
+                        throw UmicatException.fromStatus(401, "token expired")
+                    }
+                    JSONObject().put("ok", true).put("say", "hi")
+                }
+                else -> error("unexpected path $path")
+            }
+        }
+
+        fun sessionBodies() = calls.filter { it.first == "google/session" }.map { it.second }
+    }
+
+    /** Hands out a new code each call, like requestServerSideAccess. */
+    private class FakeIdentity(var authenticated: Boolean = true, var failCode: Boolean = false) : PlayerIdentitySource {
+        var requests = 0
+        override suspend fun proof(): IdentityProof? {
+            if (!authenticated) return null
+            requests++
+            if (failCode) throw UmicatException(UmicatException.Code.IDENTITY_UNAVAILABLE, 0, "no code")
+            return IdentityProof("playgames", "code-$requests")
+        }
+    }
+
+    private fun client(server: FakeServer, identity: FakeIdentity, opt: PlayerIdentity): UmicatAI {
+        val ai = UmicatAI(
+            appContext = null, activityRef = null, projectId = "svc-1", baseUrl = "http://test",
+            transport = server,
+            integrity = { nonce -> "integrity-over-$nonce" },
+            identitySourceFor = { identity },
+        )
+        ai.playerIdentity = opt
+        return ai
+    }
+
+    private val playGames = PlayerIdentity.PlayGames("web-client.apps.googleusercontent.com")
+
+    @Test
+    fun optedInAndAuthenticated_sessionCarriesIdentity() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(), playGames)
+
+        ai.signIn()
+
+        val body = server.sessionBodies().single()
+        assertEquals("nonce-1", body.getString("nonce"))
+        assertEquals("integrity-over-nonce-1", body.getString("integrityToken"))
+        val identity = body.getJSONObject("identity")
+        assertEquals("playgames", identity.getString("type"))
+        assertEquals("code-1", identity.getString("authCode"))
+        assertEquals(setOf("type", "authCode"), identity.keySet())
+        assertEquals("pgs:player-1", ai.currentPlayerId)
+    }
+
+    @Test
+    fun none_noIdentityKey_andIdentitySourceNeverTouched() = runTest {
+        val server = FakeServer()
+        val identity = FakeIdentity()
+        val ai = client(server, identity, PlayerIdentity.None)
+
+        ai.signIn()
+
+        assertFalse(server.sessionBodies().single().has("identity"))
+        assertEquals(0, identity.requests)
+        assertEquals("anon:google:xyz", ai.currentPlayerId)
+    }
+
+    @Test
+    fun optedInButNotAuthenticated_noIdentityKey() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(authenticated = false), playGames)
+
+        ai.signIn()
+
+        assertFalse(server.sessionBodies().single().has("identity"))
+        assertEquals("anon:google:xyz", ai.currentPlayerId)
+    }
+
+    @Test
+    fun reSignInAfter401_requestsANewCode() = runTest {
+        val server = FakeServer(actUnauthorizedTimes = 1)
+        val identity = FakeIdentity()
+        val ai = client(server, identity, playGames)
+
+        val reply = ai.act(ActRequest(playbook = "suspect"))
+
+        assertEquals("hi", reply.say)
+        val codes = server.sessionBodies().map { it.getJSONObject("identity").getString("authCode") }
+        assertEquals(listOf("code-1", "code-2"), codes)
+        assertEquals(2, identity.requests)
+        // and a fresh nonce for each sign-in
+        assertEquals(listOf("nonce-1", "nonce-2"), server.sessionBodies().map { it.getString("nonce") })
+    }
+
+    @Test
+    fun codeFailureWhileAuthenticated_failsSignIn_neverDowngrades() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(failCode = true), playGames)
+
+        try {
+            ai.signIn()
+            fail("expected IDENTITY_UNAVAILABLE")
+        } catch (e: UmicatException) {
+            assertEquals(UmicatException.Code.IDENTITY_UNAVAILABLE, e.code)
+        }
+        assertTrue("no anonymous session was attempted", server.sessionBodies().isEmpty())
+        assertNull(ai.currentPlayerId)
+    }
+
+    @Test
+    fun serverRefusesUnidentified_surfaces403WithServerMessage() = runTest {
+        val server = FakeServer(sessionStatus = 403)
+        val ai = client(server, FakeIdentity(authenticated = false), playGames)
+
+        try {
+            ai.signIn()
+            fail("expected FORBIDDEN")
+        } catch (e: UmicatException) {
+            assertEquals(UmicatException.Code.FORBIDDEN, e.code)
+            assertEquals(403, e.status)
+            assertEquals("Sign in to Play Games to talk to this character.", e.message)
+        }
+    }
+
+    @Test
+    fun configure_setsIdentity() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(), PlayerIdentity.None)
+        ai.configure("svc-2", playerIdentity = playGames)
+
+        ai.signIn()
+
+        assertEquals("svc-2", ai.projectId)
+        assertTrue(server.sessionBodies().single().has("identity"))
+    }
+}
