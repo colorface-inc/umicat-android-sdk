@@ -15,6 +15,7 @@ class PlayerIdentityTest {
     private class FakeServer(
         var actUnauthorizedTimes: Int = 0,
         var sessionStatus: Int = 200,
+        var actTruncated: Boolean = false,
         val steamIdFor: (JSONObject) -> String = { b ->
             b.optJSONObject("identity")?.let { "pgs:player-1" } ?: "anon:google:xyz"
         },
@@ -41,7 +42,7 @@ class PlayerIdentityTest {
                         actUnauthorizedTimes--
                         throw UmicatException.fromStatus(401, "token expired")
                     }
-                    JSONObject().put("ok", true).put("say", "hi")
+                    JSONObject().put("ok", true).put("say", "hi").apply { if (actTruncated) put("truncated", true) }
                 }
                 else -> error("unexpected path $path")
             }
@@ -171,5 +172,29 @@ class PlayerIdentityTest {
 
         assertEquals("svc-2", ai.projectId)
         assertTrue(server.sessionBodies().single().has("identity"))
+    }
+
+    // ── request options and reply flags ──
+
+    @Test
+    fun depthAndCapGoOutInOptions_truncatedComesBack() = runTest {
+        val server = FakeServer(actTruncated = true)
+        val ai = client(server, FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val r = ai.act(ActRequest(playbook = "p", options = UmicatOptions(maxTokens = 50, depth = "complex")))
+        val opts = server.calls.last { it.first == "act" }.second.getJSONObject("options")
+        assertEquals("complex", opts.getString("depth"))
+        assertEquals(50, opts.getInt("maxTokens"))
+        assertTrue(r.truncated)
+    }
+
+    @Test
+    fun noDepthNoCap_sendsNeither_andAWholeReplyIsNotTruncated() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val r = ai.act(ActRequest(playbook = "p", options = UmicatOptions(temperature = 0.5)))
+        val opts = server.calls.last { it.first == "act" }.second.getJSONObject("options")
+        assertFalse(opts.has("depth"))
+        assertFalse(opts.has("maxTokens"))
+        assertFalse(r.truncated)
     }
 }

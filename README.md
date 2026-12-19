@@ -22,7 +22,7 @@ dependencyResolutionManagement {
 
 // your app's build.gradle.kts
 dependencies {
-    implementation("com.github.colorface-inc:umicat-android-sdk:v0.3.0")
+    implementation("com.github.colorface-inc:umicat-android-sdk:v0.3.1")
 }
 ```
 
@@ -70,6 +70,11 @@ always works in a developer session:
 ```kotlin
 val out = ai.complete(CompleteRequest(prompt = "A gruff innkeeper greets a stranger."))
 ```
+
+`options = UmicatOptions(depth = "complex")` asks for the model set for
+*complex* in your service's Routing (default *simple*); `maxTokens` caps the
+reply, and with none it may be as long as the model allows. A reply that
+stopped at the cap has `truncated == true`.
 
 `act` / `complete` are `suspend` functions. Sign-in and renewal are automatic:
 the first call signs in, and a `401` signs in again and retries once.

@@ -13,8 +13,12 @@ data class UmicatActionDef(
 
 data class UmicatOptions(
     val model: String? = null,
+    /** Caps the reply. Leave it null and the reply may be as long as the model allows. */
     val maxTokens: Int? = null,
     val temperature: Double? = null,
+    /** "simple" (the default) or "complex": which of the models set in your AI
+     *  service's Routing answers. The game never names a model. */
+    val depth: String? = null,
 )
 
 data class ActRequest(
@@ -43,6 +47,8 @@ data class CompleteRequest(
     val prompt: String,
     val system: String? = null,
     val maxTokens: Int? = null,
+    /** "simple" (the default) or "complex" — see [UmicatOptions.depth]. */
+    val depth: String? = null,
 )
 
 data class CompleteResponse(

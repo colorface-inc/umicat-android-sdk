@@ -146,6 +146,7 @@ class UmicatAI internal constructor(
         val body = JSONObject().put("prompt", request.prompt)
         request.system?.let { body.put("system", it) }
         request.maxTokens?.let { body.put("maxTokens", it) }
+        request.depth?.let { body.put("depth", it) }
         val json = call("complete", query, body)
         return CompleteResponse(json.optBoolean("ok"), optStr(json, "text"), model(json), json.optBoolean("truncated"))
     }
@@ -262,6 +263,7 @@ class UmicatAI internal constructor(
                 op.model?.let { put("model", it) }
                 op.maxTokens?.let { put("maxTokens", it) }
                 op.temperature?.let { put("temperature", it) }
+                op.depth?.let { put("depth", it) }
             })
         }
         return o
