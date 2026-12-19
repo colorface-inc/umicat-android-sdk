@@ -74,6 +74,6 @@ version in `umicat/build.gradle.kts` and the README/docs install line, check
 `play-services-games-v2` — it is compileOnly), commit, `git tag -a vX.Y.Z`,
 push with `--follow-tags`, then request
 `https://jitpack.io/com/github/colorface-inc/umicat-android-sdk/vX.Y.Z/umicat-android-sdk-vX.Y.Z.pom`
-once to trigger the build and confirm 200. Versions: v0.3.0 and v0.3.1, both
-2026-12-19 (the repo was private before). The docs page is
+once to trigger the build and confirm 200. Versions: v0.3.0, v0.3.1 and v0.4.0
+(arg limits, `required`, `rejected`/`missing`), all 2026-12-19 (the repo was private before). The docs page is
 umicat-docs `content/docs/en/ai-service/android.mdx`.

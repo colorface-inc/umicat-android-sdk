@@ -16,6 +16,7 @@ class PlayerIdentityTest {
         var actUnauthorizedTimes: Int = 0,
         var sessionStatus: Int = 200,
         var actTruncated: Boolean = false,
+        var actExtra: JSONObject? = null,
         val steamIdFor: (JSONObject) -> String = { b ->
             b.optJSONObject("identity")?.let { "pgs:player-1" } ?: "anon:google:xyz"
         },
@@ -42,7 +43,10 @@ class PlayerIdentityTest {
                         actUnauthorizedTimes--
                         throw UmicatException.fromStatus(401, "token expired")
                     }
-                    JSONObject().put("ok", true).put("say", "hi").apply { if (actTruncated) put("truncated", true) }
+                    JSONObject().put("ok", true).put("say", "hi").apply {
+                        if (actTruncated) put("truncated", true)
+                        actExtra?.let { e -> e.keys().forEach { k -> put(k, e.get(k)) } }
+                    }
                 }
                 else -> error("unexpected path $path")
             }
@@ -196,5 +200,49 @@ class PlayerIdentityTest {
         assertFalse(opts.has("depth"))
         assertFalse(opts.has("maxTokens"))
         assertFalse(r.truncated)
+    }
+
+    // ── arg limits and required actions ──
+
+    @Test
+    fun limitsAndRequiredGoOut_rejectedAndMissingComeBack() = runTest {
+        val server = FakeServer(actExtra = JSONObject("""
+            {"rejected":[{"name":"set_mood","args":{"trust":140},"reason":"trust must be at most 100"}],
+             "missing":["set_mood"]}
+        """))
+        val ai = client(server, FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val r = ai.act(ActRequest(playbook = "p", actions = listOf(
+            UmicatActionDef("wave", args = mapOf("at" to "string")),
+            UmicatActionDef("set_mood", required = true,
+                args = mapOf("trust" to "integer", "note" to "string"),
+                argLimits = mapOf(
+                    "trust" to UmicatArgSpec(min = 0.0, max = 100.0),
+                    "emotion" to UmicatArgSpec(oneOf = listOf("CALM", "ANGRY")),
+                )),
+        )))
+        val sent = server.calls.last { it.first == "act" }.second.getJSONArray("actions")
+        assertFalse(sent.getJSONObject(0).has("required"))
+        assertEquals("string", sent.getJSONObject(0).getJSONObject("args").getString("at"))
+        val mood = sent.getJSONObject(1)
+        assertTrue(mood.getBoolean("required"))
+        val args = mood.getJSONObject("args")
+        assertEquals("integer", args.getJSONObject("trust").getString("type"))
+        assertEquals(100.0, args.getJSONObject("trust").getDouble("max"), 0.0)
+        assertEquals("ANGRY", args.getJSONObject("emotion").getJSONArray("enum").getString(1))
+        assertFalse(args.getJSONObject("emotion").has("type"))
+        assertEquals("string", args.getString("note"))
+
+        assertEquals("set_mood", r.rejected.single().name)
+        assertEquals(140, r.rejected.single().args?.get("trust"))
+        assertEquals("trust must be at most 100", r.rejected.single().reason)
+        assertEquals(listOf("set_mood"), r.missing)
+    }
+
+    @Test
+    fun aPlainReplyHasNoRejectedOrMissing() = runTest {
+        val ai = client(FakeServer(), FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val r = ai.act(ActRequest(playbook = "p"))
+        assertTrue(r.rejected.isEmpty())
+        assertTrue(r.missing.isEmpty())
     }
 }

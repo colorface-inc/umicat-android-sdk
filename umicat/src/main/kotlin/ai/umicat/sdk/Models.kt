@@ -4,12 +4,32 @@ package ai.umicat.sdk
 data class UmicatMessage(val from: String, val text: String)
 
 /** An action the game offers the character. `args` maps an arg name to its type
- *  ("string", "number", "integer", "boolean"). */
+ *  ("string", "number", "integer", "boolean").
+ *
+ *  `argLimits` adds limits to an arg ([UmicatArgSpec]); the service tells the model
+ *  and also checks the reply — a call that breaks one comes back in
+ *  [ActResponse.rejected], not [ActResponse.actions]. `required = true` asks for the
+ *  action on every turn; a turn without it lists the name in [ActResponse.missing]. */
 data class UmicatActionDef(
     val name: String,
     val description: String? = null,
     val args: Map<String, String>? = null,
+    val required: Boolean = false,
+    val argLimits: Map<String, UmicatArgSpec>? = null,
 )
+
+/** Limits on one arg. `type` may be left out when `oneOf` or a range says it, or
+ *  when the arg's type is in [UmicatActionDef.args]. */
+data class UmicatArgSpec(
+    val type: String? = null,
+    /** The allowed values (sent as `enum`). */
+    val oneOf: List<Any>? = null,
+    val min: Double? = null,
+    val max: Double? = null,
+)
+
+/** A call that broke a declared limit. Not carried out; [reason] is for a developer to read. */
+data class UmicatRejectedCall(val name: String, val args: Map<String, Any?>?, val reason: String)
 
 data class UmicatOptions(
     val model: String? = null,
@@ -41,6 +61,10 @@ data class ActResponse(
     val model: String?,
     /** True when the reply stopped at maxTokens: the line may be cut off or missing (and was still charged). Raise maxTokens, or leave it unset. */
     val truncated: Boolean = false,
+    /** Calls that broke a limit in [UmicatActionDef.argLimits]. Empty when none. */
+    val rejected: List<UmicatRejectedCall> = emptyList(),
+    /** Actions marked `required` with no accepted call this turn. Your game decides what that means. Empty when none. */
+    val missing: List<String> = emptyList(),
 )
 
 data class CompleteRequest(

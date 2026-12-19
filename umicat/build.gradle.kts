@@ -23,7 +23,7 @@ android {
 }
 
 // JitPack builds a tag with `publishToMavenLocal` and serves what this publishes:
-//   implementation("com.github.colorface-inc:umicat-android-sdk:v0.3.1")
+//   implementation("com.github.colorface-inc:umicat-android-sdk:v0.4.0")
 afterEvaluate {
     publishing {
         publications {
@@ -31,7 +31,7 @@ afterEvaluate {
                 from(components["release"])
                 groupId = "com.github.colorface-inc"
                 artifactId = "umicat-android-sdk"
-                version = (findProperty("version") as String?)?.takeIf { it != "unspecified" } ?: "0.3.1"
+                version = (findProperty("version") as String?)?.takeIf { it != "unspecified" } ?: "0.4.0"
             }
         }
     }

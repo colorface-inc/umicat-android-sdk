@@ -253,7 +253,8 @@ class UmicatAI internal constructor(
                 a.forEach { d ->
                     put(JSONObject().put("name", d.name).apply {
                         d.description?.let { put("description", it) }
-                        d.args?.let { put("args", JSONObject(it)) }
+                        argsJson(d)?.let { put("args", it) }
+                        if (d.required) put("required", true)
                     })
                 }
             })
@@ -269,6 +270,22 @@ class UmicatAI internal constructor(
         return o
     }
 
+    /** `args` and `argLimits` as the service reads them: a type name, or an object with limits. */
+    private fun argsJson(d: UmicatActionDef): JSONObject? {
+        if (d.args == null && d.argLimits == null) return null
+        val o = JSONObject()
+        d.args?.forEach { (k, v) -> o.put(k, v) }
+        d.argLimits?.forEach { (k, spec) ->
+            o.put(k, JSONObject().apply {
+                (spec.type ?: d.args?.get(k))?.let { put("type", it) }
+                spec.oneOf?.let { put("enum", JSONArray(it)) }
+                spec.min?.let { put("min", it) }
+                spec.max?.let { put("max", it) }
+            })
+        }
+        return o
+    }
+
     private fun parseAct(json: JSONObject): ActResponse {
         val doArr = json.optJSONArray("do")
         val actions = buildList {
@@ -277,7 +294,16 @@ class UmicatAI internal constructor(
                 add(UmicatActionCall(a.getString("name"), a.optJSONObject("args")?.let(::jsonToMap)))
             }
         }
-        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json), json.optBoolean("truncated"))
+        val rejArr = json.optJSONArray("rejected")
+        val rejected = buildList {
+            if (rejArr != null) for (i in 0 until rejArr.length()) {
+                val a = rejArr.getJSONObject(i)
+                add(UmicatRejectedCall(a.getString("name"), a.optJSONObject("args")?.let(::jsonToMap), a.optString("reason")))
+            }
+        }
+        val missArr = json.optJSONArray("missing")
+        val missing = buildList { if (missArr != null) for (i in 0 until missArr.length()) add(missArr.getString(i)) }
+        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json), json.optBoolean("truncated"), rejected, missing)
     }
 
     private fun model(json: JSONObject): String? = json.optJSONObject("usage")?.let { optStr(it, "model") }
