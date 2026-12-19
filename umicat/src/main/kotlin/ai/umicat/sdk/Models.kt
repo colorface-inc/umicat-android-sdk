@@ -35,6 +35,8 @@ data class ActResponse(
     val say: String?,
     val actions: List<UmicatActionCall>,
     val model: String?,
+    /** True when the reply stopped at maxTokens: the line may be cut off or missing (and was still charged). Raise maxTokens, or leave it unset. */
+    val truncated: Boolean = false,
 )
 
 data class CompleteRequest(
@@ -43,4 +45,10 @@ data class CompleteRequest(
     val maxTokens: Int? = null,
 )
 
-data class CompleteResponse(val ok: Boolean, val text: String?, val model: String?)
+data class CompleteResponse(
+    val ok: Boolean,
+    val text: String?,
+    val model: String?,
+    /** True when the reply stopped at maxTokens: the line may be cut off or missing (and was still charged). Raise maxTokens, or leave it unset. */
+    val truncated: Boolean = false,
+)

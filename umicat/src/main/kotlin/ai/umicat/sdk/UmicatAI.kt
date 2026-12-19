@@ -133,7 +133,7 @@ class UmicatAI internal constructor(
         }
         val json = call("task", query, JSONObject().put("task", name).put("variables", vars))
         // one-of with no matching choice: the server answers ok:false and no text.
-        return CompleteResponse(json.optBoolean("ok", true), optStr(json, "text"), model(json))
+        return CompleteResponse(json.optBoolean("ok", true), optStr(json, "text"), model(json), json.optBoolean("truncated"))
     }
 
     /**
@@ -147,7 +147,7 @@ class UmicatAI internal constructor(
         request.system?.let { body.put("system", it) }
         request.maxTokens?.let { body.put("maxTokens", it) }
         val json = call("complete", query, body)
-        return CompleteResponse(json.optBoolean("ok"), optStr(json, "text"), model(json))
+        return CompleteResponse(json.optBoolean("ok"), optStr(json, "text"), model(json), json.optBoolean("truncated"))
     }
 
     /** Sign in now. Normally unnecessary — the first call signs in and a 401 renews. */
@@ -275,7 +275,7 @@ class UmicatAI internal constructor(
                 add(UmicatActionCall(a.getString("name"), a.optJSONObject("args")?.let(::jsonToMap)))
             }
         }
-        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json))
+        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json), json.optBoolean("truncated"))
     }
 
     private fun model(json: JSONObject): String? = json.optJSONObject("usage")?.let { optStr(it, "model") }
