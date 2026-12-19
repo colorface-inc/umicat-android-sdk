@@ -1,6 +1,7 @@
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
+    id("maven-publish")
 }
 
 android {
@@ -16,6 +17,24 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    publishing {
+        singleVariant("release") { withSourcesJar() }
+    }
+}
+
+// JitPack builds a tag with `publishToMavenLocal` and serves what this publishes:
+//   implementation("com.github.colorface-inc:umicat-android-sdk:v0.3.0")
+afterEvaluate {
+    publishing {
+        publications {
+            create<MavenPublication>("release") {
+                from(components["release"])
+                groupId = "com.github.colorface-inc"
+                artifactId = "umicat-android-sdk"
+                version = (findProperty("version") as String?)?.takeIf { it != "unspecified" } ?: "0.3.0"
+            }
+        }
+    }
 }
 
 dependencies {

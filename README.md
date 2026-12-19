@@ -12,11 +12,17 @@ your project's own Play Integrity keys (ADR-071).
 
 ## Install
 
-Add the dependency (via JitPack, or your own Maven once published):
+Add JitPack to your repositories, then the dependency:
 
 ```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories { google(); mavenCentral(); maven("https://jitpack.io") }
+}
+
+// your app's build.gradle.kts
 dependencies {
-    implementation("com.github.colorface-inc:umicat-android-sdk:0.1.0")
+    implementation("com.github.colorface-inc:umicat-android-sdk:v0.3.0")
 }
 ```
 
