@@ -9,6 +9,9 @@ class UmicatException(
     val code: Code,
     val status: Int,
     message: String,
+    /** The service's own reason when it gives one (`feature_not_enabled`,
+     *  `memory_needs_player`, `memory_not_configured`, …); null otherwise. */
+    val reason: String? = null,
 ) : Exception(message) {
 
     enum class Code {
@@ -28,7 +31,7 @@ class UmicatException(
     }
 
     companion object {
-        fun fromStatus(status: Int, message: String): UmicatException {
+        fun fromStatus(status: Int, message: String, reason: String? = null): UmicatException {
             val code = when (status) {
                 400 -> Code.BAD_REQUEST
                 401 -> Code.UNAUTHORIZED
@@ -40,7 +43,7 @@ class UmicatException(
                 502 -> Code.UPSTREAM
                 else -> Code.SERVER
             }
-            return UmicatException(code, status, message)
+            return UmicatException(code, status, message, reason)
         }
     }
 }

@@ -22,7 +22,7 @@ dependencyResolutionManagement {
 
 // your app's build.gradle.kts
 dependencies {
-    implementation("com.github.colorface-inc:umicat-android-sdk:v0.4.0")
+    implementation("com.github.colorface-inc:umicat-android-sdk:v0.5.0")
 }
 ```
 

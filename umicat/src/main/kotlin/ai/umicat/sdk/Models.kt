@@ -48,7 +48,32 @@ data class ActRequest(
     val history: List<UmicatMessage>? = null,
     val actions: List<UmicatActionDef>? = null,
     val options: UmicatOptions? = null,
+    /** This call's use of conversation memory (0.5.0). null = none. */
+    val memory: UmicatMemoryOption? = null,
 )
+
+/**
+ * A call's memory use (ADR-078). The service puts this player's stored
+ * conversation under [key] in front of `history` (when [readMaxChars] is set)
+ * and stores this turn (when [write]) — send only the NEW lines in `history` then.
+ * A player who did not sign in has none (403, reason `memory_needs_player`); a
+ * released app reads only once the developer set "Memory per call" in the Dashboard.
+ */
+data class UmicatMemoryOption(
+    val key: String,
+    val readMaxChars: Int? = null,
+    val write: Boolean = false,
+    /** Expire this many days after this call; 0 = never; null keeps what the memory has. */
+    val expiresInDays: Int? = null,
+)
+
+/** What an act call did with memory. */
+data class UmicatMemoryResult(val attachedChars: Int, val stored: Boolean)
+
+data class UmicatMemoryKey(val key: String, val chars: Long, val entries: Int, val expiresAt: String?, val updatedAt: String?)
+
+/** One stored turn or fact. [content] is the stored JSON: a turn is `{history, say?, do?}`, a fact is `{fact}`. */
+data class UmicatMemoryEntry(val kind: String, val content: Map<String, Any?>, val at: String?)
 
 /** An action the character chose. Your game validates it, then carries it out —
  *  the AI proposes, the game decides. */
@@ -65,6 +90,8 @@ data class ActResponse(
     val rejected: List<UmicatRejectedCall> = emptyList(),
     /** Actions marked `required` with no accepted call this turn. Your game decides what that means. Empty when none. */
     val missing: List<String> = emptyList(),
+    /** What this call did with memory; null when the request asked for none. */
+    val memory: UmicatMemoryResult? = null,
 )
 
 data class CompleteRequest(

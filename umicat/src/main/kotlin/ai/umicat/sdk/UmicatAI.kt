@@ -151,6 +151,46 @@ class UmicatAI internal constructor(
         return CompleteResponse(json.optBoolean("ok"), optStr(json, "text"), model(json), json.optBoolean("truncated"))
     }
 
+    // ── memory (ADR-078, 0.5.0) ──────────────────────────────────────────────
+    //  Put `memory = UmicatMemoryOption(...)` on an ActRequest to read and store a
+    //  conversation; these four manage this player's memories directly.
+
+    /** This player's memories. */
+    suspend fun memoryList(): List<UmicatMemoryKey> {
+        val arr = call("memory/list", emptyList(), JSONObject()).optJSONArray("memories")
+        return buildList {
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                add(UmicatMemoryKey(o.getString("key"), o.optLong("chars"), o.optInt("entries"),
+                    optStr(o, "expiresAt"), optStr(o, "updatedAt")))
+            }
+        }
+    }
+
+    /** What one memory holds, oldest first. */
+    suspend fun memoryRead(key: String): List<UmicatMemoryEntry> {
+        val arr = call("memory/read", emptyList(), JSONObject().put("key", key)).optJSONArray("entries")
+        return buildList {
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                add(UmicatMemoryEntry(o.getString("kind"), o.optJSONObject("content")?.let(::jsonToMap) ?: emptyMap(), optStr(o, "at")))
+            }
+        }
+    }
+
+    /** Forget one memory of this player. */
+    suspend fun memoryClear(key: String) {
+        call("memory/clear", emptyList(), JSONObject().put("key", key))
+    }
+
+    /** Write a fact into a memory ("The player saved the cat."); the character hears it as
+     *  the game speaking. [expiresInDays]: null keeps the memory's expiry, 0 = never. */
+    suspend fun memoryWrite(key: String, fact: String, expiresInDays: Int? = null) {
+        val body = JSONObject().put("key", key).put("fact", fact)
+        expiresInDays?.let { body.put("expiresInDays", it) }
+        call("memory/write", emptyList(), body)
+    }
+
     /** Sign in now. Normally unnecessary — the first call signs in and a 401 renews. */
     suspend fun signIn() = ensureToken(force = true)
 
@@ -221,7 +261,7 @@ class UmicatAI internal constructor(
                 val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
                 val text = stream.bufferedReader().use { it.readText() }
                 if (status !in 200..299) {
-                    throw UmicatException.fromStatus(status, messageFrom(text) ?: "request failed")
+                    throw UmicatException.fromStatus(status, messageFrom(text) ?: "request failed", reasonFrom(text))
                 }
                 if (text.isBlank()) JSONObject() else JSONObject(text)
             } catch (e: UmicatException) {
@@ -232,6 +272,10 @@ class UmicatAI internal constructor(
                 conn.disconnect()
             }
         }
+
+    private fun reasonFrom(text: String): String? = runCatching {
+        JSONObject(text).optString("code").ifBlank { null }
+    }.getOrNull()
 
     private fun messageFrom(text: String): String? = runCatching {
         val o = JSONObject(text)
@@ -257,6 +301,14 @@ class UmicatAI internal constructor(
                         if (d.required) put("required", true)
                     })
                 }
+            })
+        }
+        r.memory?.let { m ->
+            o.put("memory", JSONObject().apply {
+                put("key", m.key)
+                m.readMaxChars?.let { put("read", JSONObject().put("maxChars", it)) }
+                if (m.write) put("write", true)
+                m.expiresInDays?.let { put("expiresInDays", it) }
             })
         }
         r.options?.let { op ->
@@ -303,7 +355,8 @@ class UmicatAI internal constructor(
         }
         val missArr = json.optJSONArray("missing")
         val missing = buildList { if (missArr != null) for (i in 0 until missArr.length()) add(missArr.getString(i)) }
-        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json), json.optBoolean("truncated"), rejected, missing)
+        val memory = json.optJSONObject("memory")?.let { UmicatMemoryResult(it.optInt("attachedChars"), it.optBoolean("stored")) }
+        return ActResponse(json.optBoolean("ok"), optStr(json, "say"), actions, model(json), json.optBoolean("truncated"), rejected, missing, memory)
     }
 
     private fun model(json: JSONObject): String? = json.optJSONObject("usage")?.let { optStr(it, "model") }

@@ -48,6 +48,10 @@ class PlayerIdentityTest {
                         actExtra?.let { e -> e.keys().forEach { k -> put(k, e.get(k)) } }
                     }
                 }
+                "memory/list" -> JSONObject("""{"memories":[{"key":"npc:mira","chars":153,"entries":2,"expiresAt":null,"updatedAt":"2026-12-18T20:05:00Z"}]}""")
+                "memory/read" -> JSONObject("""{"key":"npc:mira","entries":[{"kind":"fact","content":{"fact":"The player saved the cat."},"at":"2026-12-18T20:05:00Z"}]}""")
+                "memory/clear" -> JSONObject().put("cleared", true).put("entries", 2)
+                "memory/write" -> JSONObject().put("written", true)
                 else -> error("unexpected path $path")
             }
         }
@@ -244,5 +248,57 @@ class PlayerIdentityTest {
         val r = ai.act(ActRequest(playbook = "p"))
         assertTrue(r.rejected.isEmpty())
         assertTrue(r.missing.isEmpty())
+    }
+
+    // ── memory (0.5.0) ──
+
+    @Test
+    fun theMemoryOptionGoesOut_andItsResultComesBack() = runTest {
+        val server = FakeServer(actExtra = JSONObject("""{"memory":{"attachedChars":120,"stored":true}}"""))
+        val ai = client(server, FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val r = ai.act(ActRequest(playbook = "p", memory = UmicatMemoryOption("npc:mira", readMaxChars = 4000, write = true)))
+        val m = server.calls.last { it.first == "act" }.second.getJSONObject("memory")
+        assertEquals("npc:mira", m.getString("key"))
+        assertEquals(4000, m.getJSONObject("read").getInt("maxChars"))
+        assertTrue(m.getBoolean("write"))
+        assertFalse(m.has("expiresInDays"))
+        assertEquals(120, r.memory?.attachedChars)
+        assertEquals(true, r.memory?.stored)
+    }
+
+    @Test
+    fun aCallWithoutMemorySendsNone() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val r = ai.act(ActRequest(playbook = "p"))
+        assertFalse(server.calls.last { it.first == "act" }.second.has("memory"))
+        assertNull(r.memory)
+    }
+
+    @Test
+    fun theFourMemoryCalls() = runTest {
+        val server = FakeServer()
+        val ai = client(server, FakeIdentity(authenticated = false), PlayerIdentity.None)
+        val keys = ai.memoryList()
+        assertEquals("npc:mira", keys.single().key)
+        assertEquals(2, keys.single().entries)
+        assertNull(keys.single().expiresAt)
+        val entries = ai.memoryRead("npc:mira")
+        assertEquals("fact", entries.single().kind)
+        assertEquals("The player saved the cat.", entries.single().content["fact"])
+        assertEquals("npc:mira", server.calls.last { it.first == "memory/read" }.second.getString("key"))
+        ai.memoryClear("npc:mira")
+        ai.memoryWrite("npc:mira", "x", expiresInDays = 0)
+        val w = server.calls.last { it.first == "memory/write" }.second
+        assertEquals("x", w.getString("fact"))
+        assertEquals(0, w.getInt("expiresInDays"))
+    }
+
+    @Test
+    fun theServicesReasonRidesOnTheException() {
+        val e = UmicatException.fromStatus(403, "memory needs a signed-in player", "memory_needs_player")
+        assertEquals(UmicatException.Code.FORBIDDEN, e.code)
+        assertEquals("memory_needs_player", e.reason)
+        assertNull(UmicatException.fromStatus(403, "no").reason)
     }
 }
