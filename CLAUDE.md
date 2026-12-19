@@ -47,9 +47,33 @@ minSdk 23, compileSdk 34. Test deps: junit 4, kotlinx-coroutines-test, real
 
 **Validation:** `./gradlew :umicat:test :umicat:assembleRelease` — JVM unit
 tests (`src/test`, `PlayerIdentityTest`) fake transport/integrity/identity.
-Real Play Games sign-in + server code redemption is device-only (unverified). The dev-token
-layer-3 e2e runs against prod with no device; real Play Integrity is layer 4-5
-(a real device + a Play Console app with Integrity enabled), deferred like the
-engines' real-Steam-library launch.
+The dev-token layer-3 e2e runs against prod with no device. **On a real device:**
+Play Integrity passed on prod 2026-12-12, and Play Games identity 2026-12-18
+(test app `ai.umicat.aitest`, umicat-android-aitest: `pgs:` session, a reused
+auth code refused, anonymous pool) — see umicat-design ADR-071.
 
 Related: ADR-071, the iOS SDK (umicat-ios-sdk), the engine SDKs.
+
+## Request options and reply flags
+
+- `UmicatOptions.depth` / `CompleteRequest.depth` (0.3.1): `"simple"` (default)
+  or `"complex"` — which model the service's Routing sends to. The game never
+  names a model (`model` is ignored server-side on the routed path).
+- `maxTokens`: the visible reply's cap. Unset = as long as the model allows
+  (server, ADR-074 D10, 2026-12-19). A reply that stopped at the cap comes back
+  with `truncated == true` on `ActResponse` / `CompleteResponse` (0.3.0).
+
+## Releasing
+
+Public repo (MIT), served by **JitPack** from git tags: `vX.Y.Z` →
+`com.github.colorface-inc:umicat-android-sdk:vX.Y.Z`. `umicat/build.gradle.kts`
+has `maven-publish` (release variant + sources) and `jitpack.yml` pins JDK 17;
+without them JitPack builds nothing usable. To release: bump the fallback
+version in `umicat/build.gradle.kts` and the README/docs install line, check
+`./gradlew :umicat:test :umicat:publishToMavenLocal` (the POM must NOT list
+`play-services-games-v2` — it is compileOnly), commit, `git tag -a vX.Y.Z`,
+push with `--follow-tags`, then request
+`https://jitpack.io/com/github/colorface-inc/umicat-android-sdk/vX.Y.Z/umicat-android-sdk-vX.Y.Z.pom`
+once to trigger the build and confirm 200. Versions: v0.3.0 and v0.3.1, both
+2026-12-19 (the repo was private before). The docs page is
+umicat-docs `content/docs/en/ai-service/android.mdx`.
